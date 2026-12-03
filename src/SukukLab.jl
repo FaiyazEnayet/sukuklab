@@ -16,6 +16,7 @@ include("quote_risk.jl")
 include("analytics.jl")
 include("curve_risk.jl")
 include("portfolio.jl")
+include("reports.jl")
 
 export sukuk_price, sukuk_ytm, sukuk_ytm_result,
     YieldSolveResult, YieldNoRootError, YieldNoConvergenceError,
@@ -47,6 +48,11 @@ export sukuk_price, sukuk_ytm, sukuk_ytm_result,
     Holding, portfolio_value, weighted_ytm, weighted_duration,
     weighted_convexity,
     HazardOverlay, CurveTwist, twist_curve, stressed_price,
-    StressScenario, StressResult, PortfolioStress, stress_scenario
+    StressScenario, StressResult, PortfolioStress, stress_scenario,
+    ConsistencyReport, ConsistencyFit, UnobservedMaturity, QuoteConflict,
+    REPORT_SCHEMA_VERSION, make_report, observability, report_schema,
+    validate_consistency_report, validate_consistency_report_file,
+    report_text, report_csv, report_json, write_report_text,
+    write_report_csv, write_report_json
 
 end

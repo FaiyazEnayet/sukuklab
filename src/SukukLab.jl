@@ -10,7 +10,9 @@ module SukukLab
 include("numerics.jl")
 include("sukuk.jl")
 include("cashflows.jl")
+include("interpolation.jl")
 include("curve.jl")
+include("curve_models.jl")
 include("marketdata.jl")
 include("quote_risk.jl")
 include("analytics.jl")
@@ -28,6 +30,10 @@ export sukuk_price, sukuk_ytm, sukuk_ytm_result,
     ZeroCurve, zero_rate, discount, forward_rate, par_rate, bootstrap,
     calibration_report, LogDiscountCurve, SmoothCurve,
     interpolation_model_risk,
+    InterpolationMethod, LinearZeroRate, LinearLogDiscount,
+    interpolation_method, method_name, log_discount_at,
+    discount_factor_at, zero_rate_at, forward_rate_at,
+    CurveModel, interpolation_family, sample_curve, forward_range,
     AuctionSource, AuctionInstrument, AuctionRecord, load_auction_record,
     model_price, auction_anchor, auction_instruments, auction_curve,
     pricing_residuals,

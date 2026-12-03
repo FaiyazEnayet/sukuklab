@@ -1,0 +1,19 @@
+Source: data/iilm_2026-01.json sha256=09d7078fe64a5390e03c6f91fecd72a02d78690d6d32771b8f8216c1c3823c79
+
+Curve family comparison
+Baseline: linear_zero
+Methods: linear_zero, log_discount, hagan_west
+Reference bullets: 5y, 10y at 0.04 on 100.0 face
+
+method       max|resid|   min fwd    max fwd    max|f'|    max|f''|   TV fwd     ref prices             ref shifts            
+linear_zero  0.0          0.0297     0.038434   0.1961     20.4298    0.021      102.4861, 104.5843     0.0, 0.0              
+log_discount 0.0          0.0297     0.038434   0.1951     19.5097    0.0091     104.0724, 107.9448     1.5863, 3.3605        
+hagan_west   0.0          0.027261   0.038549   0.0393     0.5777     0.0119     105.0011, 109.9425     2.5151, 5.3582        
+
+Instruments (quoted, then price under each method, then shift against linear_zero):
+  1. quoted 99.5739: prices 99.5739, 99.5739, 99.5739; shifts 0.0, 0.0, 0.0
+  2. quoted 99.124: prices 99.124, 99.124, 99.124; shifts 0.0, 0.0, 0.0
+  3. quoted 98.0603: prices 98.0603, 98.0603, 98.0603; shifts 0.0, 0.0, 0.0
+  4. quoted 96.6739: prices 96.6739, 96.6739, 96.6739; shifts 0.0, 0.0, 0.0
+
+Comparison runtime: 0.000571 seconds, 880648 bytes allocated

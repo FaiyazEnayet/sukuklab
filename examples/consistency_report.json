@@ -1,0 +1,26 @@
+{
+  "schema": "sukuklab/calibration-consistency/1",
+  "anchor": "2026-01-15",
+  "market_date": "2026-01-13",
+  "source_type": "published_auction_rate",
+  "interpolation_family": "linear_zero",
+  "status": "exact",
+  "max_abs_residual": 0.0,
+  "max_rel_residual": 0.0,
+  "message": "all 4 instruments repriced within 1e-8 of their quoted prices",
+  "provenance": "data/iilm_2026-01.json sha256=09d7078fe64a5390e03c6f91fecd72a02d78690d6d32771b8f8216c1c3823c79",
+  "fits": [
+    {"label": "260001", "maturity": "2026-02-25", "time_years": 0.11232876712328767, "quoted_price": 99.57385119738238, "model_price": 99.57385119738238, "abs_residual": 0.0, "rel_residual": 0.0, "modeled_quote_error": 0.0, "interpolation_family": "linear_zero", "solver_status": "exact", "source_type": "published_auction_rate", "market_date": "2026-01-13", "price_type": "model_price", "market_observed": true, "unavailable_fields": ["clearing_price"]},
+    {"label": "260002", "maturity": "2026-04-09", "time_years": 0.23013698630136986, "quoted_price": 99.1240152775907, "model_price": 99.1240152775907, "abs_residual": 0.0, "rel_residual": 0.0, "modeled_quote_error": 0.0, "interpolation_family": "linear_zero", "solver_status": "exact", "source_type": "published_auction_rate", "market_date": "2026-01-13", "price_type": "model_price", "market_observed": true, "unavailable_fields": ["clearing_price"]},
+    {"label": "260003", "maturity": "2026-07-23", "time_years": 0.5178082191780822, "quoted_price": 98.0603396165384, "model_price": 98.0603396165384, "abs_residual": 0.0, "rel_residual": 0.0, "modeled_quote_error": 0.0, "interpolation_family": "linear_zero", "solver_status": "exact", "source_type": "published_auction_rate", "market_date": "2026-01-13", "price_type": "model_price", "market_observed": true, "unavailable_fields": ["clearing_price"]},
+    {"label": "260004", "maturity": "2027-01-14", "time_years": 0.9972602739726028, "quoted_price": 96.67388851514205, "model_price": 96.67388851514205, "abs_residual": 0.0, "rel_residual": 0.0, "modeled_quote_error": 0.0, "interpolation_family": "linear_zero", "solver_status": "exact", "source_type": "published_auction_rate", "market_date": "2026-01-13", "price_type": "model_price", "market_observed": true, "unavailable_fields": ["clearing_price"]}
+  ],
+  "unobserved": [
+    {"time_years": 2.0, "date": "2028-01-15", "zero_rate": 0.0339197765836613, "interpolation_family": "linear_zero", "market_observed": false, "source_type": "model_extrapolation", "note": "model value under linear_zero interpolation; not market observed"},
+    {"time_years": 5.0, "date": "2031-01-14", "zero_rate": 0.0339197765836613, "interpolation_family": "linear_zero", "market_observed": false, "source_type": "model_extrapolation", "note": "model value under linear_zero interpolation; not market observed"},
+    {"time_years": 10.0, "date": "2036-01-13", "zero_rate": 0.0339197765836613, "interpolation_family": "linear_zero", "market_observed": false, "source_type": "model_extrapolation", "note": "model value under linear_zero interpolation; not market observed"}
+  ],
+  "conflicts": [
+
+  ]
+}

@@ -1,0 +1,8 @@
+section,label,maturity,time_years,quoted_price,model_price,abs_residual,rel_residual,modeled_quote_error,zero_rate_model,interpolation_family,solver_status,source_type,market_date,price_type,market_observed,unavailable_fields
+fitted,260001,2026-02-25,0.11232876712328767,99.57385119738238,99.57385119738238,0.0,0.0,0.0,,linear_zero,exact,published_auction_rate,2026-01-13,model_price,true,clearing_price
+fitted,260002,2026-04-09,0.23013698630136986,99.1240152775907,99.1240152775907,0.0,0.0,0.0,,linear_zero,exact,published_auction_rate,2026-01-13,model_price,true,clearing_price
+fitted,260003,2026-07-23,0.5178082191780822,98.0603396165384,98.0603396165384,0.0,0.0,0.0,,linear_zero,exact,published_auction_rate,2026-01-13,model_price,true,clearing_price
+fitted,260004,2027-01-14,0.9972602739726028,96.67388851514205,96.67388851514205,0.0,0.0,0.0,,linear_zero,exact,published_auction_rate,2026-01-13,model_price,true,clearing_price
+unobserved,,2028-01-15,2.0,,,,,,0.0339197765836613,linear_zero,unobserved,model_extrapolation,2026-01-13,,false,
+unobserved,,2031-01-14,5.0,,,,,,0.0339197765836613,linear_zero,unobserved,model_extrapolation,2026-01-13,,false,
+unobserved,,2036-01-13,10.0,,,,,,0.0339197765836613,linear_zero,unobserved,model_extrapolation,2026-01-13,,false,

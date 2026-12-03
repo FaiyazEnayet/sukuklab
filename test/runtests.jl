@@ -1219,6 +1219,8 @@ using LinearAlgebra
 
     include("stage3_p1_4.jl")
 
+    include("stage3_p2_12.jl")
+
     include("numerics_reference.jl")
 
 end

@@ -61,7 +61,10 @@
         @test interpolation_method(:log_discount) isa LinearLogDiscount
         @test method_name(LinearZeroRate()) == :linear_zero
         @test method_name(LinearLogDiscount()) == :log_discount
-        @test_throws ArgumentError interpolation_method(:hagan_west)
+        @test_throws ArgumentError interpolation_method(:hagan_west_monotone)
+        # Part 2 added the Hagan-West challenger, so :hagan_west
+        # now resolves instead of throwing.
+        @test interpolation_method(:hagan_west) isa HaganWestMonotoneConvex
         @test interpolation_family(lin) == :linear_zero
         @test interpolation_family(logd) == :log_discount
         # The model carries the source curve's pillars and zeros.

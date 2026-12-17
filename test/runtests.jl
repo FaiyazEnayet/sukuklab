@@ -1231,4 +1231,6 @@ using LinearAlgebra
 
     include("assumptions.jl")
 
+    include("stage3_p2_11.jl")
+
 end

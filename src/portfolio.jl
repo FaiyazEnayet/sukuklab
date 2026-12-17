@@ -1,9 +1,15 @@
 """
 Portfolio helpers for sukuk holdings.
 
-Aggregates are market-value weighted, the standard convention: a
-holding twice as large counts twice as much in the portfolio yield,
-duration and convexity.
+Two layers live here. `Holding` carries precomputed scalar risk
+measures, and its aggregates are market-value weighted averages: a
+holding twice as large counts twice as much in the average yield,
+duration and convexity. An average of individual yields is not the
+yield of the portfolio itself, so `Position` carries the source
+terms instead and the portfolio functions below aggregate the dated
+cash flows directly, solve the portfolio IRR from those aggregate
+receipts, and reprice the whole portfolio exactly under curve
+scenarios.
 """
 
 """
@@ -44,7 +50,11 @@ end
 """
     weighted_ytm(holdings)
 
-Market-value-weighted average yield to maturity.
+Market-value-weighted average of the individual yields to maturity.
+This is an average of yields, explicitly not the internal rate of
+return of the aggregated portfolio cash flows; for that quantity,
+which weights each receipt by its date as well as its size, see
+`portfolio_irr` on `Position`s. The two numbers generally differ.
 """
 function weighted_ytm(holdings::Vector{Holding})
     w = _weights(holdings)
@@ -304,4 +314,440 @@ function stress_scenario(ctx::ValuationContext{ZeroCurve},
                            sum(r.credit_loss for r in results),
                            sum(r.interaction_loss for r in results),
                            sum(r.total_loss for r in results))
+end
+
+# ---------------------------------------------------------------------------
+# Position layer: portfolio cash-flow engine.
+#
+# A Position keeps the source schedule behind a holding: the terms,
+# how many certificates are held, the settlement date the receipts
+# are measured from, the currency those receipts are paid in, and
+# optionally the clean quote per certificate. Portfolio quantities
+# are then computed from the dated receipts themselves. The
+# portfolio IRR solves for the single yield that reprices the
+# aggregate receipts to the portfolio value; the value-weighted
+# average yield averages the individual yields and is labeled as
+# such wherever it appears.
+#
+# Currencies are never mixed silently. Aggregating positions paid
+# in different currencies requires an FxConversion for each foreign
+# currency, carrying its rate, its valuation date and its source,
+# and the valuation date must be the portfolio settlement date: a
+# conversion observed on another day prices a different portfolio.
+# ---------------------------------------------------------------------------
+
+function _currency_code(currency)
+    code = uppercase(strip(String(currency)))
+    (length(code) == 3 && all(isletter, code)) ||
+        throw(ArgumentError("currency must be a three-letter code, " *
+                            "got \"$currency\""))
+    return code
+end
+
+"""
+    Position(terms, quantity, settlement, currency; clean_quote=nothing)
+
+One portfolio position: `quantity` certificates of `terms` (each
+certificate carries the face in `terms`), held from `settlement`,
+with receipts paid in `currency`, a three-letter code such as
+"USD" or "AED". A negative quantity is a short position. The
+optional `clean_quote` is the quoted clean price per certificate in
+`currency`; with it, the position has a quote-based full value of
+`quantity * (clean_quote + accrued profit per certificate)`.
+
+Settlement must lie on or after issue and before maturity, so the
+position always has receipts still to come.
+"""
+struct Position
+    terms::SukukTerms
+    quantity::Float64
+    settlement::Date
+    currency::String
+    clean_quote::Union{Nothing,Float64}
+
+    function Position(terms::SukukTerms, quantity::Real,
+                      settlement::Date, currency;
+                      clean_quote::Union{Nothing,Real}=nothing)
+        quantity = float(quantity)
+        isfinite(quantity) ||
+            throw(ArgumentError("quantity must be finite"))
+        quantity == 0 &&
+            throw(ArgumentError("quantity cannot be zero"))
+        settlement < terms.issue &&
+            throw(ArgumentError("settlement must not precede issue"))
+        settlement >= terms.maturity &&
+            throw(ArgumentError("settlement must precede maturity"))
+        quote_value = clean_quote === nothing ? nothing :
+                      float(clean_quote)
+        if quote_value !== nothing && !isfinite(quote_value)
+            throw(ArgumentError("clean_quote must be finite"))
+        end
+        return new(terms, quantity, settlement,
+                   _currency_code(currency), quote_value)
+    end
+end
+
+"""
+    FxConversion(from_currency, to_currency, rate, valuation_date, source)
+
+A sourced currency conversion: one unit of `from_currency` is
+`rate` units of `to_currency`, observed on `valuation_date`
+according to `source`. The source must be stated; an unsourced rate
+is not a conversion this library will aggregate with. Portfolio
+aggregation accepts a conversion only when its valuation date is
+the portfolio settlement date.
+"""
+struct FxConversion
+    from_currency::String
+    to_currency::String
+    rate::Float64
+    valuation_date::Date
+    source::String
+
+    function FxConversion(from_currency, to_currency, rate::Real,
+                          valuation_date::Date, source)
+        rate = float(rate)
+        (isfinite(rate) && rate > 0) ||
+            throw(ArgumentError("conversion rate must be positive " *
+                                "and finite"))
+        source = strip(String(source))
+        isempty(source) &&
+            throw(ArgumentError("a currency conversion needs a " *
+                                "stated source"))
+        from_code = _currency_code(from_currency)
+        to_code = _currency_code(to_currency)
+        from_code == to_code &&
+            throw(ArgumentError("conversion currencies must differ"))
+        return new(from_code, to_code, rate, valuation_date, source)
+    end
+end
+
+# Common settlement and base currency of a portfolio, with the
+# conversion factor into the base currency for each position.
+# Every position must settle on the same date: receipts measured
+# from different settlement dates do not form one portfolio. The
+# base currency defaults to the first position's currency.
+function _portfolio_frame(positions::Vector{Position};
+                          base_currency=nothing,
+                          fx::Vector{FxConversion}=FxConversion[])
+    isempty(positions) && throw(ArgumentError("no positions given"))
+    settlement = positions[1].settlement
+    all(p -> p.settlement == settlement, positions) ||
+        throw(ArgumentError("all positions must share one " *
+                            "settlement date"))
+    base = base_currency === nothing ? positions[1].currency :
+           _currency_code(base_currency)
+    factors = Float64[]
+    for p in positions
+        if p.currency == base
+            push!(factors, 1.0)
+            continue
+        end
+        i = findfirst(c -> c.from_currency == p.currency &&
+                           c.to_currency == base, fx)
+        i === nothing &&
+            throw(ArgumentError("position in $(p.currency) cannot " *
+                                "be aggregated into $base without " *
+                                "a sourced FxConversion"))
+        conversion = fx[i]
+        conversion.valuation_date == settlement ||
+            throw(ArgumentError("the $(p.currency) to $base " *
+                                "conversion is dated " *
+                                "$(conversion.valuation_date), not " *
+                                "the settlement date $settlement"))
+        push!(factors, conversion.rate)
+    end
+    return settlement, base, factors
+end
+
+"""
+    position_cashflows(position)
+
+The dated receipts still to come on `position`, in its own
+currency: the remaining schedule of its terms, scaled by its
+quantity. Flows dated on or before settlement belong to the seller
+and are excluded.
+"""
+function position_cashflows(position::Position)
+    remaining = remaining_cashflows(payment_schedule(position.terms),
+                                    position.settlement)
+    return [CashFlow(cf.date, position.quantity * cf.amount)
+            for cf in remaining]
+end
+
+"""
+    aggregate_cashflows(positions; base_currency=nothing, fx=FxConversion[])
+
+Total dated receipts of the portfolio, in the base currency:
+every position's remaining cash flows, scaled by quantity,
+converted where a sourced `FxConversion` is supplied, merged by
+date and sorted. All positions must share one settlement date.
+Positions in a currency other than the base currency (the first
+position's currency unless `base_currency` is given) are rejected
+unless `fx` carries a conversion for that currency dated at
+settlement, so AED and USD receipts are never added together by
+accident.
+"""
+function aggregate_cashflows(positions::Vector{Position};
+                             base_currency=nothing,
+                             fx::Vector{FxConversion}=FxConversion[])
+    _, _, factors = _portfolio_frame(positions;
+                                     base_currency=base_currency, fx=fx)
+    totals = Dict{Date,Float64}()
+    for (p, factor) in zip(positions, factors)
+        for cf in position_cashflows(p)
+            totals[cf.date] = get(totals, cf.date, 0.0) +
+                              factor * cf.amount
+        end
+    end
+    dates = sort!(collect(keys(totals)))
+    return [CashFlow(d, totals[d]) for d in dates]
+end
+
+"""
+    position_full_value(position, ctx) / position_full_value(position)
+
+Full (dirty) value of one position in its own currency. With a
+valuation context, the terms are repriced in full under `ctx`,
+whose settlement must be the position's settlement, and scaled by
+quantity. Without one, the value comes from the position's clean
+quote plus accrued profit per certificate, and a position with no
+quote is rejected.
+"""
+function position_full_value(position::Position, ctx::ValuationContext)
+    ctx.settlement == position.settlement ||
+        throw(ArgumentError("valuation settlement " *
+                            "$(ctx.settlement) differs from the " *
+                            "position settlement " *
+                            "$(position.settlement)"))
+    return position.quantity * price(ctx, position.terms)
+end
+
+function position_full_value(position::Position)
+    position.clean_quote === nothing &&
+        throw(ArgumentError("position in $(position.terms.name) " *
+                            "has no clean quote to value from"))
+    accrued = position.settlement == position.terms.issue ? 0.0 :
+              accrued_profit(position.terms, position.settlement)
+    return position.quantity * (position.clean_quote + accrued)
+end
+
+"""
+    portfolio_full_value(positions, ctx; base_currency=nothing, fx=FxConversion[])
+    portfolio_full_value(positions; base_currency=nothing, fx=FxConversion[])
+
+Full value of the portfolio in the base currency. With a valuation
+context every position is repriced exactly under `ctx` and the
+values are summed after conversion; without one, each position is
+valued from its clean quote plus accrued profit. The currency
+rules of `aggregate_cashflows` apply in both forms. Doubling every
+quantity doubles the value, and a single position reproduces its
+own full price times its quantity.
+"""
+function portfolio_full_value(positions::Vector{Position},
+                              ctx::ValuationContext;
+                              base_currency=nothing,
+                              fx::Vector{FxConversion}=FxConversion[])
+    settlement, _, factors = _portfolio_frame(positions;
+                                              base_currency=base_currency,
+                                              fx=fx)
+    ctx.settlement == settlement ||
+        throw(ArgumentError("valuation settlement " *
+                            "$(ctx.settlement) differs from the " *
+                            "portfolio settlement $settlement"))
+    return sum(factor * position_full_value(p, ctx)
+               for (p, factor) in zip(positions, factors))
+end
+
+function portfolio_full_value(positions::Vector{Position};
+                              base_currency=nothing,
+                              fx::Vector{FxConversion}=FxConversion[])
+    _, _, factors = _portfolio_frame(positions;
+                                     base_currency=base_currency, fx=fx)
+    return sum(factor * position_full_value(p)
+               for (p, factor) in zip(positions, factors))
+end
+
+"""
+    portfolio_irr(positions, full_value; m=2, base_currency=nothing, fx=FxConversion[])
+    portfolio_irr(positions, ctx; m=2, base_currency=nothing, fx=FxConversion[])
+
+Internal rate of return of the portfolio: the nominal annual yield,
+compounded `m` times per year, at which the aggregate dated
+receipts discount to `full_value` (or to the portfolio full value
+under `ctx`). This is the yield of the portfolio as one instrument,
+computed from its receipts and their dates. It is not the
+value-weighted average of the individual yields; see
+`weighted_average_yield`, which generally gives a different number.
+
+Returns NaN where the IRR is not definable, at a non-positive or
+non-finite full value.
+"""
+function portfolio_irr(positions::Vector{Position}, full_value::Real;
+                       m::Int=2, base_currency=nothing,
+                       fx::Vector{FxConversion}=FxConversion[])
+    settlement, _, _ = _portfolio_frame(positions;
+                                        base_currency=base_currency,
+                                        fx=fx)
+    agg = aggregate_cashflows(positions; base_currency=base_currency,
+                              fx=fx)
+    return ytm_from_price(agg, float(full_value), settlement; m=m)
+end
+
+function portfolio_irr(positions::Vector{Position},
+                       ctx::ValuationContext;
+                       m::Int=2, base_currency=nothing,
+                       fx::Vector{FxConversion}=FxConversion[])
+    value = portfolio_full_value(positions, ctx;
+                                 base_currency=base_currency, fx=fx)
+    return portfolio_irr(positions, value; m=m,
+                         base_currency=base_currency, fx=fx)
+end
+
+"""
+    weighted_average_yield(holdings)
+    weighted_average_yield(positions, ctx; m=2, base_currency=nothing, fx=FxConversion[])
+
+Value-weighted average of the individual yields: each instrument's
+own yield to maturity (implied by its full value under `ctx`, for
+positions) weighted by its share of portfolio value. The label is
+the point: this averages yields, so a receipt's date enters only
+through its own instrument's yield. The portfolio's own yield, from
+the aggregate receipts, is `portfolio_irr`. Every position value
+must be positive for the weights to be shares of the portfolio.
+"""
+weighted_average_yield(holdings::Vector{Holding}) = weighted_ytm(holdings)
+
+function weighted_average_yield(positions::Vector{Position},
+                                ctx::ValuationContext;
+                                m::Int=2, base_currency=nothing,
+                                fx::Vector{FxConversion}=FxConversion[])
+    settlement, _, factors = _portfolio_frame(positions;
+                                              base_currency=base_currency,
+                                              fx=fx)
+    ctx.settlement == settlement ||
+        throw(ArgumentError("valuation settlement " *
+                            "$(ctx.settlement) differs from the " *
+                            "portfolio settlement $settlement"))
+    values = [factor * position_full_value(p, ctx)
+              for (p, factor) in zip(positions, factors)]
+    all(v -> v > 0, values) ||
+        throw(ArgumentError("weighted average yield needs every " *
+                            "position value to be positive"))
+    yields = [ytm_from_price(position_cashflows(p),
+                             position_full_value(p, ctx),
+                             settlement; m=m)
+              for p in positions]
+    return sum(values .* yields) / sum(values)
+end
+
+"""
+    CurveExposures(base_currency, pillars, key_rate_dv01s, parallel_dv01, base_value)
+
+Curve exposure of a portfolio in its base currency: the key-rate
+DV01 at every pillar of the pricing curve (the fall in portfolio
+full value per basis point rise in that pillar alone), the parallel
+DV01 for a one basis point rise in every pillar at once, and the
+base full value the exposures are measured at. The key-rate entries
+sum to the parallel DV01 up to second-order cross terms.
+"""
+struct CurveExposures
+    base_currency::String
+    pillars::Vector{Float64}
+    key_rate_dv01s::Vector{Float64}
+    parallel_dv01::Float64
+    base_value::Float64
+end
+
+"""
+    curve_exposures(positions, ctx; base_currency=nothing, fx=FxConversion[])
+
+Aggregate curve exposure of the portfolio under the zero-curve
+context `ctx`: each position's key-rate and parallel DV01s, scaled
+by quantity, converted into the base currency and summed. The
+currency rules of `aggregate_cashflows` apply.
+"""
+function curve_exposures(positions::Vector{Position},
+                         ctx::ValuationContext{ZeroCurve};
+                         base_currency=nothing,
+                         fx::Vector{FxConversion}=FxConversion[])
+    settlement, base, factors = _portfolio_frame(positions;
+                                                 base_currency=base_currency,
+                                                 fx=fx)
+    ctx.settlement == settlement ||
+        throw(ArgumentError("valuation settlement " *
+                            "$(ctx.settlement) differs from the " *
+                            "portfolio settlement $settlement"))
+    key_rates = zeros(length(ctx.basis.pillars))
+    parallel = 0.0
+    for (p, factor) in zip(positions, factors)
+        scale = factor * p.quantity
+        key_rates .+= scale .* key_rate_dv01s(ctx, p.terms)
+        parallel += scale * curve_dv01(ctx, p.terms)
+    end
+    base_value = portfolio_full_value(positions, ctx;
+                                      base_currency=base_currency,
+                                      fx=fx)
+    return CurveExposures(base, copy(ctx.basis.pillars), key_rates,
+                          parallel, base_value)
+end
+
+"""
+    PortfolioCurveScenario(base_value, stressed_value, change, base_currency)
+
+One zero-curve scenario on a whole portfolio, all in the base
+currency: the base full value, the stressed full value from exact
+repricing of every position on the moved curve, and the change,
+stressed minus base. The change is negative in an adverse scenario
+(rates up, value down) and positive in a beneficial one.
+"""
+struct PortfolioCurveScenario
+    base_value::Float64
+    stressed_value::Float64
+    change::Float64
+    base_currency::String
+end
+
+"""
+    portfolio_curve_scenario(positions, ctx, twist; base_currency=nothing, fx=FxConversion[])
+    portfolio_curve_scenario(positions, ctx, shift_bps; base_currency=nothing, fx=FxConversion[])
+
+Reprice the whole portfolio exactly under a moved zero curve: a
+`CurveTwist` of the context curve, or a parallel shift of
+`shift_bps` basis points (positive is adverse for a long portfolio,
+negative beneficial). Every position is repriced in full on the
+moved curve, never approximated from duration or DV01, and the
+currency rules of `aggregate_cashflows` apply to both values.
+"""
+function portfolio_curve_scenario(positions::Vector{Position},
+                                  ctx::ValuationContext{ZeroCurve},
+                                  twist::CurveTwist;
+                                  base_currency=nothing,
+                                  fx::Vector{FxConversion}=FxConversion[])
+    _, base, _ = _portfolio_frame(positions;
+                                  base_currency=base_currency, fx=fx)
+    base_value = portfolio_full_value(positions, ctx;
+                                      base_currency=base_currency,
+                                      fx=fx)
+    moved = ValuationContext(ctx.settlement,
+                             twist_curve(ctx.basis, twist);
+                             daycount=ctx.daycount)
+    stressed_value = portfolio_full_value(positions, moved;
+                                          base_currency=base_currency,
+                                          fx=fx)
+    return PortfolioCurveScenario(base_value, stressed_value,
+                                  stressed_value - base_value, base)
+end
+
+function portfolio_curve_scenario(positions::Vector{Position},
+                                  ctx::ValuationContext{ZeroCurve},
+                                  shift_bps::Real;
+                                  base_currency=nothing,
+                                  fx::Vector{FxConversion}=FxConversion[])
+    shift = float(shift_bps)
+    isfinite(shift) ||
+        throw(ArgumentError("shift_bps must be finite"))
+    return portfolio_curve_scenario(positions, ctx,
+                                    CurveTwist(shift, shift);
+                                    base_currency=base_currency, fx=fx)
 end

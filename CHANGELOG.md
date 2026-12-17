@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- Scope cleanup and claim integrity (P0/5): first-party text and build paths are now repository-specific throughout. The presentation layer (`portfolio_ui/renderer.py`, `portfolio_ui/opening.py`) and the animation script (`examples/make_portfolio_gif.py`) no longer carry branches for other projects, `examples/make_presentation_gif.py` extracts bundled fonts into a cache directory instead of the repository root, `APPLY.md` is dashboard rebuild documentation for this repository, and `.gitattributes` no longer names paths from another project layout. The dashboard design and its recorded snapshot are unchanged.
+- README claims reconciled with the package that ships: the suite count moves from the stale 1266 to 1832, the file table names every source file under `src/` (adding `numerics.jl`, `interpolation.jl`, `curve_models.jl`, `quote_risk.jl`, `curve_risk.jl` and `reports.jl`), the suite description names the curve family comparison, and the clean-checkout reproducibility list covers every checked-in report generator, including the consistency ledger and curve family report. Version descriptions stay coherent with no bump: `Project.toml` and the latest release heading both read 1.3.0, Julia 1.10+ is the declared compatibility and 1.13 is the pinned recorded-results version.
+- The Python parity checker (`test/check_parity.py`) now prints its measured maximum errors alongside the pass: max price error 0.000e+00 per 1,000 face and max yield error 3.794e-13 on the shared fixtures and the 71-point UAE price sweep, inside the 1e-8 per 1,000 face bar. A new regression testset (`test/stage3_p0_5.jl`, 72 tests) guards the whole item: no other project named in first-party text or code, every source file documented, quoted clearing rates and the UAE full/accrued/clean split checked against `examples/results.json`, and the measured parity error parsed and bounded. Full suite: 1832 tests, all passing (1760 baseline + 72 new), 0 regressions.
+
 ## v1.3.0 - 2026-12-11
 
 ### Added

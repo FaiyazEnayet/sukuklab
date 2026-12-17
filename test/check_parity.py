@@ -101,8 +101,10 @@ def ytm_from_price(cfs, price, anchor, m):
 def main():
     data = json.loads(FIXTURE.read_text(encoding="utf-8"))
     failures = []
+    max_errors = {"price": 0.0, "yield": 0.0, "amount": 0.0}
 
-    def check(label, mine, theirs, tol=TOL):
+    def check(label, mine, theirs, tol=TOL, kind="price"):
+        max_errors[kind] = max(max_errors[kind], abs(mine - theirs))
         if abs(mine - theirs) > tol:
             failures.append(
                 f"{label}: python {mine!r} vs julia {theirs!r} "
@@ -130,13 +132,14 @@ def main():
         for (d1, a1), (d2, a2) in zip(cfs, stored):
             if d1 != d2:
                 failures.append(f"{name}: date python {d1} vs julia {d2}")
-            check(f"{name} amount on {d1}", a1, a2)
+            check(f"{name} amount on {d1}", a1, a2, kind="amount")
         for chk in case["price_checks"]:
             mine = price_from_cashflows(cfs, chk["yield"], anchor, m)
             check(f"{name} price at yield {chk['yield']}", mine, chk["price"])
         for chk in case["ytm_checks"]:
             mine = ytm_from_price(cfs, chk["price"], anchor, m)
-            check(f"{name} ytm at price {chk['price']}", mine, chk["ytm"])
+            check(f"{name} ytm at price {chk['price']}", mine, chk["ytm"],
+                  kind="yield")
 
     # Chart payload: the Julia-exported UAE price sweep in
     # examples/results.json must match an independent Python
@@ -179,6 +182,9 @@ def main():
         return 1
     print(f"PARITY OK: {len(data['cases'])} cases + 71 sweep points within {TOL:.0e} "
           "per 1,000 face")
+    print(f"max price error {max_errors['price']:.3e} per 1,000 face; "
+          f"max yield error {max_errors['yield']:.3e}; "
+          f"max amount error {max_errors['amount']:.3e} per 1,000 face")
     return 0
 
 

@@ -12,9 +12,10 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
 base=Path(__file__).resolve().parents[1]
-def font(repo,family,size):
-    fonts=json.loads((base/repo/'portfolio_ui/fonts.json').read_text(encoding='utf-8'))
-    path=base/(family.replace(' ','')+'.ttf')
+def font(family,size):
+    fonts=json.loads((base/'portfolio_ui/fonts.json').read_text(encoding='utf-8'))
+    cache=base/'.cache/gif-fonts';cache.mkdir(parents=True,exist_ok=True)
+    path=cache/(family.replace(' ','')+'.ttf')
     if not path.exists():
         raw=base64.b64decode(re.findall(r'base64,([^\)]+)',fonts[family])[-1])
         f=TTFont(io.BytesIO(raw));f.flavor=None;f.save(path)
@@ -23,7 +24,7 @@ def font(repo,family,size):
 def sukuk():
     root=base;results=json.loads((root/'examples/results.json').read_text())
     fonts=json.loads((root/'portfolio_ui/fonts.json').read_text(encoding='utf8'))
-    title=font('','Fraunces',43);small=font('','IBM Plex Mono',17);medium=font('','IBM Plex Mono',24)
+    title=font('Fraunces',43);small=font('IBM Plex Mono',17);medium=font('IBM Plex Mono',24)
     yields=results['uae_price_sweep_yield_pct'];prices=results['uae_price_sweep_prices']
     frames=[]
     for index in range(0,len(yields),2):

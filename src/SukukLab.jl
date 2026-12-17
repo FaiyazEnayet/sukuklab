@@ -19,6 +19,7 @@ include("analytics.jl")
 include("curve_risk.jl")
 include("portfolio.jl")
 include("reports.jl")
+include("provenance.jl")
 
 export sukuk_price, sukuk_ytm, sukuk_ytm_result,
     YieldSolveResult, YieldNoRootError, YieldNoConvergenceError,
@@ -63,6 +64,11 @@ export sukuk_price, sukuk_ytm, sukuk_ytm_result,
     REPORT_SCHEMA_VERSION, make_report, observability, report_schema,
     validate_consistency_report, validate_consistency_report_file,
     report_text, report_csv, report_json, write_report_text,
-    write_report_csv, write_report_json
+    write_report_csv, write_report_json,
+    SourceField, SourceTerms, Ambiguity, ambiguity_inventory,
+    LineageNode, LineageEdge, LineageGraph, data_lineage,
+    lineage_text, ConventionScenario, ConventionSensitivity,
+    convention_sensitivity, error_budget, identifiability_notes,
+    sensitivity_table
 
 end

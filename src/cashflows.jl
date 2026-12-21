@@ -23,11 +23,22 @@ using Dates
 """
     CashFlow(date, amount)
 
-A single dated cash flow.
+A single dated cash flow. The amount must be finite: a NaN or
+infinite amount is refused at construction, so it can never enter
+a schedule, a price or a calibration. The sign is left to the
+caller, because a negative flow is meaningful in some contexts
+and refused in others; each consumer states its own rule, as
+`bootstrap` does when it requires positive payments.
 """
 struct CashFlow
     date::Date
     amount::Float64
+
+    function CashFlow(date::Date, amount::Real)
+        isfinite(amount) ||
+            throw(ArgumentError("cash flow amount must be finite"))
+        return new(date, float(amount))
+    end
 end
 
 """
@@ -44,7 +55,10 @@ bullet with principal at maturity.
 `:unadjusted` (the default; payment dates are the contractual grid
 dates), `:following`, `:modified_following` or `:preceding`.
 Adjustments are weekend-only; no holiday calendar is modeled, and a
-convention applies only when the terms declare it.
+convention applies only when the terms declare it. The face must
+be positive and finite and the profit rate non-negative and
+finite: non-finite terms are refused at construction rather than
+building an instrument whose schedule and prices are all NaN.
 """
 struct SukukTerms
     name::String
@@ -61,8 +75,11 @@ struct SukukTerms
                         structure; amortizing=false, adjustment=:unadjusted)
         face = float(face)
         profit_rate = float(profit_rate)
-        face <= 0 && throw(ArgumentError("face must be positive"))
-        profit_rate < 0 && throw(ArgumentError("profit_rate cannot be negative"))
+        (isfinite(face) && face > 0) ||
+            throw(ArgumentError("face must be positive and finite"))
+        (isfinite(profit_rate) && profit_rate >= 0) ||
+            throw(ArgumentError("profit_rate must be non-negative " *
+                                "and finite"))
         maturity <= issue && throw(ArgumentError("maturity must be after issue"))
         freq in (1, 2, 3, 4, 6, 12) ||
             throw(ArgumentError("freq must divide 12 (1, 2, 3, 4, 6 or 12)"))

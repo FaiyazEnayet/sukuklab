@@ -1233,4 +1233,6 @@ using LinearAlgebra
 
     include("stage3_p2_11.jl")
 
+    include("finite_input_validation.jl")
+
 end

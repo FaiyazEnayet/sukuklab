@@ -115,6 +115,25 @@ Base.showerror(io::IO, err::YieldPrecisionLimitError) =
 _rel_residual(abs_residual, target) =
     abs_residual / max(1.0, abs(target))
 
+# Solver controls shared by the yield inversions: tolerances are
+# finite and non-negative (zero asks for an exact residual or a
+# bracket narrowed to one floating-point step), and the iteration
+# budget is at least one step. A NaN tolerance would otherwise
+# make every convergence comparison false and run the budget out
+# for no stated reason.
+function _validate_solve_controls(ftol, xtol, maxiter)
+    if ftol !== nothing
+        ftol = float(ftol)
+        (isfinite(ftol) && ftol >= 0) ||
+            throw(ArgumentError("ftol must be finite and non-negative"))
+    end
+    (isfinite(xtol) && xtol >= 0) ||
+        throw(ArgumentError("xtol must be finite and non-negative"))
+    maxiter >= 1 ||
+        throw(ArgumentError("maxiter must be a positive integer"))
+    return nothing
+end
+
 """
     _solve_decreasing(f, df, target; domain_lo, domain_hi=Inf, lo, hi, ftol, xtol=1e-12, maxiter=200)
 
@@ -350,14 +369,24 @@ Float64 pricer uses): each distribution discounted on its own,
 plus the principal at maturity. The two formulas agree to
 Float64 rounding on ordinary inputs and diverge only where the
 closed form loses precision, which is the point of having both.
+Non-finite inputs, a non-positive face or maturity, a negative
+profit rate and a yield at or below -m throw `ArgumentError`,
+exactly as `sukuk_price` refuses them.
 """
 function reference_sukuk_price(face, profit_rate, y, T; m=2)
     face, profit_rate, y, T = big(face), big(profit_rate), big(y),
         big(T)
-    face <= 0 && throw(ArgumentError("face must be positive"))
-    T <= 0 && throw(ArgumentError("T must be positive"))
+    (isfinite(face) && face > 0) ||
+        throw(ArgumentError("face must be positive and finite"))
+    (isfinite(profit_rate) && profit_rate >= 0) ||
+        throw(ArgumentError("profit_rate must be non-negative " *
+                            "and finite"))
+    isfinite(y) ||
+        throw(ArgumentError("yield must be finite"))
+    (isfinite(T) && T > 0) ||
+        throw(ArgumentError("T must be positive and finite"))
     mm = BigFloat(m)
-    (mm >= 1 && mm == round(mm)) ||
+    (isfinite(mm) && mm >= 1 && mm == round(mm)) ||
         throw(ArgumentError("m must be a positive whole number of " *
                             "distributions per year"))
     y <= -mm && throw(ArgumentError(
@@ -402,13 +431,22 @@ Present value of cash flows at nominal annual yield `y`
 (compounded `m` times) in BigFloat, by direct summation over the
 flat `(times, amounts)` layout: each amount discounted by
 `(1 + y/m)^(-m*t)`. Year fractions are taken as given, so the
-reference checks the solver, not the calendar.
+reference checks the solver, not the calendar. Times must be
+finite and non-negative, amounts and the yield finite, and the
+yield above -m; anything else throws `ArgumentError`, exactly as
+`price_from_cashflows` refuses it.
 """
 function reference_price(times::Vector{Float64},
                          amounts::Vector{Float64}, y; m::Int=2)
     length(times) == length(amounts) ||
         throw(ArgumentError("times and amounts must match in length"))
     m < 1 && throw(ArgumentError("m must be a positive integer"))
+    all(t -> isfinite(t) && t >= 0, times) ||
+        throw(ArgumentError("times must be finite and non-negative"))
+    all(isfinite, amounts) ||
+        throw(ArgumentError("amounts must be finite"))
+    isfinite(float(y)) ||
+        throw(ArgumentError("yield must be finite"))
     yp = big(y) / BigFloat(m)
     yp <= -1 && throw(ArgumentError(
         "yield must be above -$m (the yield at which 1 + yield/m " *

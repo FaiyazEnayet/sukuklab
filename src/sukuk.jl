@@ -27,14 +27,26 @@ The yield must sit above -m, the point where 1 + ytm/m hits
 zero; at or below it the price is undefined and rejected. Near
 that boundary the price grows without bound, and a price beyond
 the largest finite Float64 is reported as Inf rather than NaN.
+Every input must be finite, the face and maturity positive and
+the profit rate non-negative: a NaN or infinite input is refused
+with `ArgumentError` rather than priced, so the Inf answer means
+exactly one thing, a finite yield whose true price overflows
+Float64.
 """
 function sukuk_price(face, profit_rate, ytm, T; m=2)
     face, profit_rate, ytm, T = float(face), float(profit_rate), float(ytm),
         float(T)
-    face <= 0 && throw(ArgumentError("face must be positive"))
-    T <= 0 && throw(ArgumentError("T must be positive"))
+    (isfinite(face) && face > 0) ||
+        throw(ArgumentError("face must be positive and finite"))
+    (isfinite(profit_rate) && profit_rate >= 0) ||
+        throw(ArgumentError("profit_rate must be non-negative " *
+                            "and finite"))
+    isfinite(ytm) ||
+        throw(ArgumentError("ytm must be finite"))
+    (isfinite(T) && T > 0) ||
+        throw(ArgumentError("T must be positive and finite"))
     m = float(m)
-    (m >= 1 && m == round(m)) ||
+    (isfinite(m) && m >= 1 && m == round(m)) ||
         throw(ArgumentError("m must be a positive whole number of " *
                             "distributions per year"))
     # The discount factor per period is 1 / (1 + ytm/m), which needs
@@ -118,15 +130,18 @@ evaluation counts. The bracket adapts to the valid domain
 the solve uses safeguarded Newton steps from the analytic price
 derivative with bisection as the fallback. A non-positive or
 non-finite price has no root (`:no_root`); malformed inputs
-(non-positive face, non-positive maturity, a maturity that is
-not a whole number of periods, a bad compounding frequency)
-throw `ArgumentError`, as `sukuk_price` does. `ftol` is the
-absolute residual tolerance, defaulting to 1e-12 of the target
-price (floored at 1e-12); `xtol` is the bracket-width tolerance.
+(non-positive or non-finite face, profit rate or maturity, a
+maturity that is not a whole number of periods, a bad compounding
+frequency, a non-finite or negative tolerance, an empty iteration
+budget) throw `ArgumentError`, as `sukuk_price` does. `ftol` is
+the absolute residual tolerance, defaulting to 1e-12 of the
+target price (floored at 1e-12); `xtol` is the bracket-width
+tolerance.
 """
 function sukuk_ytm_result(price, face, profit_rate, T; m=2,
                           ftol=nothing, xtol::Float64=1e-12,
                           maxiter::Int=200)
+    _validate_solve_controls(ftol, xtol, maxiter)
     price = float(price)
     if !isfinite(price) || price <= 0
         return YieldSolveResult(:no_root, NaN, NaN, NaN, (-0.99, 5.0),

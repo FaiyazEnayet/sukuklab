@@ -21,10 +21,14 @@ This present value is the **full price** (dirty price) of the
 remaining cash flows as of `anchor`: it includes the profit accrued
 since the previous distribution, which the buyer compensates the
 seller for. It is not the clean price; see `price_decomposition`.
+The yield must be finite and above -m; a NaN or infinite yield
+throws `ArgumentError` rather than returning a NaN or zero price.
+Cash-flow amounts are finite by construction.
 """
 function price_from_cashflows(cfs::Vector{CashFlow}, y::Real, anchor::Date;
                               m::Int=2)
     m < 1 && throw(ArgumentError("m must be a positive integer"))
+    isfinite(y) || throw(ArgumentError("yield must be finite"))
     # Each term discounts by (1 + y/m)^(m*t), which needs a
     # positive base: at y = -m the present value is undefined,
     # and below it the power of a negative base is meaningless.
@@ -70,7 +74,8 @@ missing, and the solve uses safeguarded Newton steps from the
 analytic price derivative with bisection as the fallback. A
 non-positive or non-finite price has no root (`:no_root`);
 malformed inputs (a cash flow before the anchor, a bad
-compounding frequency) throw `ArgumentError`, as
+compounding frequency, a non-finite or negative tolerance, an
+empty iteration budget) throw `ArgumentError`, as
 `price_from_cashflows` does. `ftol` is the absolute residual
 tolerance, defaulting to 1e-12 of the target price (floored at
 1e-12); `xtol` is the bracket-width tolerance.
@@ -78,6 +83,7 @@ tolerance, defaulting to 1e-12 of the target price (floored at
 function ytm_from_price_result(cfs::Vector{CashFlow}, price::Real,
                                anchor::Date; m::Int=2, ftol=nothing,
                                xtol::Float64=1e-12, maxiter::Int=200)
+    _validate_solve_controls(ftol, xtol, maxiter)
     price = float(price)
     if !isfinite(price) || price <= 0
         return YieldSolveResult(:no_root, NaN, NaN, NaN, (-0.99, 5.0),
@@ -170,12 +176,18 @@ end
     current_yield(annual_distribution, price)
 
 Annual distributions divided by price. A running snapshot, not a
-maturity measure.
+maturity measure. The distribution must be non-negative and
+finite and the price positive and finite; anything else throws
+`ArgumentError`.
 """
 function current_yield(annual_distribution::Real, price::Real)
     annual_distribution = float(annual_distribution)
     price = float(price)
-    price <= 0 && throw(ArgumentError("price must be positive"))
+    (isfinite(annual_distribution) && annual_distribution >= 0) ||
+        throw(ArgumentError("annual distribution must be " *
+                            "non-negative and finite"))
+    (isfinite(price) && price > 0) ||
+        throw(ArgumentError("price must be positive and finite"))
     return annual_distribution / price
 end
 
@@ -269,6 +281,9 @@ decimal, `m` the compounding frequency (a positive integer).
 Distinct from a `ZeroCurve`, whose rates are continuously
 compounded: `NominalYield(0.05, 2)` and a flat 5% curve price the
 same cash flows differently, and the type system keeps them apart.
+The rate must be finite and above -m, the point where 1 + rate/m
+hits zero, so an impossible yield is refused where it is stated
+rather than at pricing time.
 """
 struct NominalYield
     rate::Float64
@@ -278,6 +293,10 @@ struct NominalYield
         m < 1 && throw(ArgumentError("m must be a positive integer"))
         isfinite(rate) ||
             throw(ArgumentError("nominal yield must be finite"))
+        float(rate) <= -m &&
+            throw(ArgumentError("nominal yield must be above -$m " *
+                                "(the yield at which 1 + yield/m " *
+                                "hits zero)"))
         return new(float(rate), m)
     end
 end

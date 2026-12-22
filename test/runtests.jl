@@ -1235,4 +1235,6 @@ using LinearAlgebra
 
     include("finite_input_validation.jl")
 
+    include("par_rate_grid.jl")
+
 end

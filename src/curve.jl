@@ -138,13 +138,28 @@ end
 
 Annual profit rate (compounded `m` times) of a par bullet sukuk
 maturing in `T` years: the rate at which price equals face.
+`m * T` must be a whole number of periods, exactly as in
+`sukuk_price`: a maturity between distribution dates is refused
+rather than rounded to the nearest period count, because the
+rounded annuity would count a distribution after maturity (or
+drop the stub distribution the dated schedule pays) and the
+resulting rate would not price the instrument at par. Price a
+stub maturity from its dated schedule instead, with
+`payment_schedule` and `price_from_curve`.
 """
 function par_rate(curve::ZeroCurve, T::Real, m::Int)
     T = float(T)
-    T <= 0 && throw(ArgumentError("T must be positive"))
+    (isfinite(T) && T > 0) ||
+        throw(ArgumentError("T must be positive and finite"))
     m < 1 && throw(ArgumentError("m must be a positive integer"))
-    n = round(Int, m * T)
-    n < 1 && throw(ArgumentError("T too short for frequency m"))
+    periods = m * T
+    abs(periods - round(periods)) > 1e-9 &&
+        throw(ArgumentError("T = $T years at m = $m distributions " *
+                            "per year is not a whole number of " *
+                            "periods; price the dated schedule " *
+                            "with payment_schedule and " *
+                            "price_from_curve"))
+    n = round(Int, periods)
     annuity = sum(discount(curve, i / m) / m for i in 1:n)
     annuity <= 0 && throw(ArgumentError("curve gives no positive annuity"))
     return (1 - discount(curve, T)) / annuity

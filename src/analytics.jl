@@ -463,6 +463,204 @@ function curve_dv01(ctx::ValuationContext{ZeroCurve}, terms::SukukTerms;
 end
 
 # ---------------------------------------------------------------------------
+# Spread over the curve.
+#
+# A yield to maturity says what an instrument returns; it does not
+# say what the market charges for this instrument over the curve.
+# The Z-spread is that second number: the constant spread added to
+# every zero rate of the curve so the discounted cash flows match
+# the market full price. It is the relative-value comparison a
+# portfolio manager runs across instruments of different maturities
+# and profit rates, where raw yields are not comparable.
+# ---------------------------------------------------------------------------
+
+# Spread-pricing terms for `cfs` on `curve` valued at `settlement`:
+# each remaining flow contributes amount * df(t) * exp(-s * tau),
+# with tau the years from settlement to the flow, and the sum is
+# divided by the discount factor to settlement, exactly as in
+# `_curve_price_at`. Adding the spread to every zero rate multiplies
+# df(t) by exp(-s * t) and the settlement factor by exp(-s * t_s),
+# so only the time from settlement to each flow carries the spread.
+function _spread_terms(cfs::Vector{CashFlow}, curve::ZeroCurve,
+                       settlement::Date)
+    t_settle = yearfrac(curve.anchor, settlement, :actual_365)
+    taus = Float64[]
+    bases = Float64[]
+    amounts = Float64[]
+    for cf in cfs
+        cf.date <= settlement && continue
+        t = yearfrac(curve.anchor, cf.date, :actual_365)
+        push!(taus, t - t_settle)
+        push!(bases, cf.amount * discount(curve, t))
+        push!(amounts, cf.amount)
+    end
+    return taus, bases, amounts, discount(curve, t_settle)
+end
+
+function _price_at_spread(taus, bases, df_settle, spread::Float64)
+    total = 0.0
+    for i in eachindex(taus)
+        total += bases[i] * exp(-spread * taus[i])
+    end
+    return total / df_settle
+end
+
+# Analytic derivative of the spread price: each term
+# base * exp(-s * tau) differentiates to -tau times itself.
+function _dprice_dspread(taus, bases, df_settle, spread::Float64)
+    total = 0.0
+    for i in eachindex(taus)
+        total -= taus[i] * bases[i] * exp(-spread * taus[i])
+    end
+    return total / df_settle
+end
+
+"""
+    price_at_spread(cfs, curve, spread)
+    price_at_spread(ctx, cfs, spread) / price_at_spread(ctx, terms, spread)
+
+Full price of the cash flows when the constant `spread` (a decimal
+annual rate, continuously compounded like the curve zeros) is added
+to every zero rate of the curve. At `spread == 0` this is the curve
+price itself: `price_from_curve` for the first form, `price(ctx, ...)`
+for the context forms, where the value is taken at the settlement
+date and settled flows are excluded. A positive spread prices below
+the curve price and a negative spread above it. The spread must be
+finite.
+"""
+function price_at_spread(cfs::Vector{CashFlow}, curve::ZeroCurve,
+                         spread::Real)
+    isfinite(spread) ||
+        throw(ArgumentError("spread must be finite"))
+    taus, bases, _, df_settle = _spread_terms(cfs, curve, curve.anchor)
+    # Flows on the anchor date are worth their amount at any spread;
+    # _spread_terms drops flows on or before settlement, so add the
+    # anchor-date flows back for this anchor-valued form.
+    at_anchor = sum(cf.amount for cf in cfs if cf.date == curve.anchor;
+                    init=0.0)
+    any(cf -> cf.date < curve.anchor, cfs) &&
+        throw(ArgumentError("cash flow before curve anchor"))
+    return at_anchor +
+           _price_at_spread(taus, bases, df_settle, float(spread))
+end
+
+function price_at_spread(ctx::ValuationContext{ZeroCurve},
+                         cfs::Vector{CashFlow}, spread::Real)
+    isfinite(spread) ||
+        throw(ArgumentError("spread must be finite"))
+    taus, bases, _, df_settle = _spread_terms(cfs, ctx.basis,
+                                              ctx.settlement)
+    return _price_at_spread(taus, bases, df_settle, float(spread))
+end
+
+function price_at_spread(ctx::ValuationContext{ZeroCurve},
+                         terms::SukukTerms, spread::Real)
+    ctx.settlement < terms.issue &&
+        throw(ArgumentError("settlement must not precede issue"))
+    return price_at_spread(ctx, payment_schedule(terms), spread)
+end
+
+# Shared Z-spread solve over prepared spread terms. `constant` is
+# the part of the price no spread can move (flows on the valuation
+# date); the remaining price falls strictly from infinity to that
+# constant as the spread rises, so a target at or below the
+# constant, or with no later positive flow, has no finite root.
+function _solve_z_spread(taus, bases, amounts, df_settle,
+                         constant::Float64, target::Float64)
+    (isfinite(target) && target > 0) || return NaN
+    any(a -> a < 0, amounts) && throw(ArgumentError(
+        "z_spread requires positive cash-flow amounts: with a " *
+        "negative flow the spread price is not monotone and the " *
+        "spread is not identified"))
+    any(i -> taus[i] > 0 && amounts[i] > 0, eachindex(taus)) ||
+        return NaN
+    target <= constant && return NaN
+    f = s -> constant +
+             _price_at_spread(taus, bases, df_settle, s) - target
+    d = s -> _dprice_dspread(taus, bases, df_settle, s)
+    r = _solve_decreasing(f, d, target; domain_lo=-Inf, lo=-0.10,
+                          hi=0.10,
+                          ftol=1e-12 * max(1.0, target),
+                          xtol=1e-12, maxiter=200)
+    return r.status == :converged ? r.yield : NaN
+end
+
+"""
+    z_spread(cfs, full_price, curve)
+    z_spread(ctx, cfs, full_price) / z_spread(ctx, terms, full_price)
+
+Z-spread of the cash flows over `curve`: the constant spread, as a
+decimal annual rate compounded continuously like the curve zeros,
+added to every zero rate so the discounted flows match
+`full_price`. Multiply by 10,000 for basis points. The first form
+values at the curve anchor; the context forms value at the
+settlement date, exclude settled flows, and take `full_price` as
+the settlement full (dirty) price, so a quoted clean price goes
+through `z_spread_from_clean_price` instead.
+
+The spread is measured over the curve as given, including wherever
+the curve extrapolates beyond its last pillar: on a curve fitted to
+short-tenor quotes, the spread of a long instrument is a spread
+over that extrapolation, and it is reported as such rather than
+adjusted. A negative spread means the market price sits above the
+curve price. Returns NaN when no finite spread reprices to
+`full_price`: a non-positive or non-finite price, no flow after the
+valuation date, or a price at or below the value of the flows dated
+on the valuation date, which no spread can move. A negative
+cash-flow amount is rejected, because the spread price is then not
+monotone and the spread is not identified. The solve is the shared
+safeguarded Newton/bisection core with the analytic spread
+derivative, so a returned spread reprices to the target within
+1e-12 of its scale.
+"""
+function z_spread(cfs::Vector{CashFlow}, full_price::Real,
+                  curve::ZeroCurve)
+    any(cf -> cf.date < curve.anchor, cfs) &&
+        throw(ArgumentError("cash flow before curve anchor"))
+    taus, bases, amounts, df_settle =
+        _spread_terms(cfs, curve, curve.anchor)
+    constant = sum(cf.amount for cf in cfs if cf.date == curve.anchor;
+                   init=0.0)
+    return _solve_z_spread(taus, bases, amounts, df_settle, constant,
+                           float(full_price))
+end
+
+function z_spread(ctx::ValuationContext{ZeroCurve},
+                  cfs::Vector{CashFlow}, full_price::Real)
+    taus, bases, amounts, df_settle =
+        _spread_terms(cfs, ctx.basis, ctx.settlement)
+    return _solve_z_spread(taus, bases, amounts, df_settle, 0.0,
+                           float(full_price))
+end
+
+function z_spread(ctx::ValuationContext{ZeroCurve},
+                  terms::SukukTerms, full_price::Real)
+    ctx.settlement < terms.issue &&
+        throw(ArgumentError("settlement must not precede issue"))
+    return z_spread(ctx, payment_schedule(terms), full_price)
+end
+
+"""
+    z_spread_from_clean_price(ctx, terms, clean_price)
+
+Z-spread implied by a quoted clean price at the context settlement:
+the accrued profit at settlement is added back to give the full
+price, which is then inverted with `z_spread`. This is the form a
+market quote takes. Returns NaN when the implied full price has no
+finite spread.
+"""
+function z_spread_from_clean_price(ctx::ValuationContext{ZeroCurve},
+                                   terms::SukukTerms,
+                                   clean_price::Real)
+    ctx.settlement < terms.issue &&
+        throw(ArgumentError("settlement must not precede issue"))
+    accrued = ctx.settlement == terms.issue ? 0.0 :
+              accrued_profit(terms, ctx.settlement;
+                             daycount=ctx.daycount)
+    return z_spread(ctx, terms, float(clean_price) + accrued)
+end
+
+# ---------------------------------------------------------------------------
 # Batched curve pricing and numerical benchmarks.
 #
 # Pricing one instrument at a time rebuilds its schedule, filters the

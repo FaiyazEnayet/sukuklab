@@ -1237,4 +1237,6 @@ using LinearAlgebra
 
     include("par_rate_grid.jl")
 
+    include("z_spread.jl")
+
 end

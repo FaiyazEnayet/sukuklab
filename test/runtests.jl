@@ -1241,4 +1241,6 @@ using LinearAlgebra
 
     include("adjusted_accrued.jl")
 
+    include("yield_to_worst.jl")
+
 end

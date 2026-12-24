@@ -310,22 +310,48 @@ end
 """
     accrued_profit(terms, settlement; daycount=:thirty_360)
 
-Profit accrued in the period containing `settlement`: the period's
-scheduled distribution (the fixed periodic amount for a regular
-period, the accrued fraction for a stub) scaled by the elapsed
-share of the period under `daycount`. Zero on a distribution date
-and on or after maturity.
+Profit accrued toward the next distribution the buyer will receive:
+the period's scheduled distribution (the fixed periodic amount for a
+regular period, the accrued fraction for a stub) scaled by the
+elapsed share of its accrual period. Zero on a distribution date
+and once the final payment date is reached.
+
+Entitlement follows the payment date, as `remaining_cashflows`
+states it: a buyer settling before a distribution's payment date
+receives that distribution and compensates the seller for the share
+earned up to settlement. On unadjusted terms the accrual period is
+the contractual period and the elapsed share is measured under
+`daycount`. When the terms declare a business-day adjustment, the
+accrual period runs from the previous adjusted payment date (the
+issue date for the first period) to the next adjusted payment date
+and the elapsed share is the actual-day share of that span, so
+accrued profit reaches the full distribution only at payment and
+resets on the payment date itself. Measuring adjusted accrual on
+the unadjusted grid instead reset it up to two days before a
+following payment, putting nearly a whole distribution into the
+clean price for a weekend, and kept charging it after a preceding
+payment had already been made.
 """
 function accrued_profit(terms::SukukTerms, settlement::Date;
                         daycount=:thirty_360)
     settlement <= terms.issue &&
         throw(ArgumentError("settlement must be after issue"))
-    settlement >= terms.maturity && return 0.0
     periods = distribution_periods(terms)
-    i = findlast(p -> p.start <= settlement < p.finish, periods)
+    if terms.adjustment === :unadjusted
+        settlement >= terms.maturity && return 0.0
+        i = findlast(p -> p.start <= settlement < p.finish, periods)
+        p = periods[i]
+        period = yearfrac(p.start, p.finish, daycount)
+        period <= 0 && return 0.0
+        return _period_distribution(terms, p) *
+               yearfrac(p.start, settlement, daycount) / period
+    end
+    i = findfirst(p -> settlement < p.date, periods)
+    i === nothing && return 0.0
     p = periods[i]
-    period = yearfrac(p.start, p.finish, daycount)
-    period <= 0 && return 0.0
+    start = i == 1 ? terms.issue : periods[i - 1].date
+    span = Dates.value(p.date - start)
+    span <= 0 && return 0.0
     return _period_distribution(terms, p) *
-           yearfrac(p.start, settlement, daycount) / period
+           Dates.value(settlement - start) / span
 end

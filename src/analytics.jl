@@ -661,6 +661,161 @@ function z_spread_from_clean_price(ctx::ValuationContext{ZeroCurve},
 end
 
 # ---------------------------------------------------------------------------
+# Early redemption: yield to call and yield to worst.
+#
+# A declared redemption schedule states dates on which the issuer may
+# redeem at a stated price. The analytics here are deterministic: the
+# yield to a redemption date is the yield of the cash flows truncated
+# at that date, and the yield to worst is the minimum over the
+# schedule and maturity. No exercise model is involved; the schedule
+# is a term of the instrument, read as stated.
+# ---------------------------------------------------------------------------
+
+"""
+    RedemptionOption(date, price)
+
+One declared early-redemption term: the issuer may redeem on `date`
+at `price`, in the same units as the face and the clean price. The
+price is clean-style: profit accrued to the redemption date is paid
+on top of it, and a distribution due on the redemption date itself
+is paid in full alongside it. The price must be positive and finite.
+"""
+struct RedemptionOption
+    date::Date
+    price::Float64
+
+    function RedemptionOption(date::Date, price::Real)
+        price = float(price)
+        (isfinite(price) && price > 0) ||
+            throw(ArgumentError("redemption price must be positive and finite"))
+        return new(date, price)
+    end
+end
+
+"""
+    YieldToWorstResult(yield, redemption_date, redemption_price, ytm)
+
+The worst yield over a redemption schedule and maturity, the
+redemption term that binds (`nothing` for both redemption fields
+when maturity binds), and the yield to maturity it was compared
+against.
+"""
+struct YieldToWorstResult
+    yield::Float64
+    redemption_date::Union{Date,Nothing}
+    redemption_price::Union{Float64,Nothing}
+    ytm::Float64
+end
+
+function _validate_redemption(terms::SukukTerms, option::RedemptionOption)
+    terms.amortizing && throw(ArgumentError(
+        "early redemption is stated for bullet terms; amortizing " *
+        "installments already return principal over the schedule"))
+    option.date > terms.issue || throw(ArgumentError(
+        "redemption date $(option.date) must be after issue $(terms.issue)"))
+    option.date <= terms.maturity || throw(ArgumentError(
+        "redemption date $(option.date) is after maturity $(terms.maturity)"))
+    return nothing
+end
+
+"""
+    cashflows_to_redemption(terms, option, settlement; daycount=:thirty_360)
+
+The cash flows a buyer settling on `settlement` receives if the
+instrument is redeemed under `option`: every distribution dated
+after settlement and on or before the redemption date, then the
+redemption price plus profit accrued to the redemption date. On a
+distribution date the accrued part is zero and that distribution is
+paid in full alongside the redemption price.
+"""
+function cashflows_to_redemption(terms::SukukTerms,
+                                 option::RedemptionOption,
+                                 settlement::Date;
+                                 daycount=:thirty_360)
+    _validate_redemption(terms, option)
+    settlement < terms.issue &&
+        throw(ArgumentError("settlement must not precede issue"))
+    option.date > settlement || throw(ArgumentError(
+        "redemption date $(option.date) is not after settlement $settlement"))
+    cfs = [cf for cf in payment_schedule(terms)
+           if settlement < cf.date <= option.date]
+    # The final scheduled flow carries principal; redemption
+    # replaces it whenever that flow is included, so only its
+    # distribution is kept alongside the redemption price. Keying
+    # this on the included flow rather than on the redemption date
+    # equaling maturity matters under preceding adjustment, where
+    # the final payment lands before maturity and a redemption in
+    # between would otherwise pay principal twice.
+    if !isempty(cfs) && cfs[end].date == distribution_dates(terms)[end]
+        cfs[end] = CashFlow(cfs[end].date, cfs[end].amount - terms.face)
+    end
+    accrued = option.date == terms.issue ? 0.0 :
+              accrued_profit(terms, option.date; daycount=daycount)
+    push!(cfs, CashFlow(option.date, option.price + accrued))
+    return cfs
+end
+
+"""
+    yield_to_call(terms, option, clean_price, settlement; daycount=:thirty_360)
+
+Nominal annual yield implied by a quoted clean price if the
+instrument is redeemed under `option`: accrued profit at settlement
+is added back to give the full price, which is inverted against the
+cash flows truncated at the redemption date. Returns NaN when the
+full price has no root, as `ytm_from_clean_price` does.
+"""
+function yield_to_call(terms::SukukTerms, option::RedemptionOption,
+                       clean_price::Real, settlement::Date;
+                       daycount=:thirty_360)
+    settlement < terms.issue &&
+        throw(ArgumentError("settlement must not precede issue"))
+    cfs = cashflows_to_redemption(terms, option, settlement;
+                                  daycount=daycount)
+    accrued = settlement == terms.issue ? 0.0 :
+              accrued_profit(terms, settlement; daycount=daycount)
+    return ytm_from_price(cfs, float(clean_price) + accrued, settlement;
+                          m=terms.freq)
+end
+
+"""
+    yield_to_worst(terms, options, clean_price, settlement; daycount=:thirty_360)
+
+The worst yield over the declared redemption schedule `options` and
+maturity, at a quoted clean price: a `YieldToWorstResult` naming
+the binding redemption term, or maturity when no redemption binds.
+Redemption dates on or before settlement are no longer exercisable
+and are skipped; duplicate dates, dates outside the instrument's
+life, and amortizing terms are refused. Premium paper redeemed at
+par yields materially less to the redemption date than to maturity,
+and this is the number that says so.
+"""
+function yield_to_worst(terms::SukukTerms,
+                        options::Vector{RedemptionOption},
+                        clean_price::Real, settlement::Date;
+                        daycount=:thirty_360)
+    settlement < terms.issue &&
+        throw(ArgumentError("settlement must not precede issue"))
+    dates = [o.date for o in options]
+    length(unique(dates)) == length(dates) || throw(ArgumentError(
+        "redemption schedule has duplicate dates"))
+    for option in options
+        _validate_redemption(terms, option)
+    end
+    ytm = ytm_from_clean_price(terms, clean_price, settlement;
+                               daycount=daycount)
+    worst = YieldToWorstResult(ytm, nothing, nothing, ytm)
+    for option in options
+        option.date > settlement || continue
+        y = yield_to_call(terms, option, clean_price, settlement;
+                          daycount=daycount)
+        if isfinite(y) && (!isfinite(worst.yield) || y < worst.yield)
+            worst = YieldToWorstResult(y, option.date, option.price, ytm)
+        end
+    end
+    return worst
+end
+
+# ---------------------------------------------------------------------------
 # Batched curve pricing and numerical benchmarks.
 #
 # Pricing one instrument at a time rebuilds its schedule, filters the

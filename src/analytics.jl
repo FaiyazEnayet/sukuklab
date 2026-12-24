@@ -739,10 +739,14 @@ function cashflows_to_redemption(terms::SukukTerms,
         "redemption date $(option.date) is not after settlement $settlement"))
     cfs = [cf for cf in payment_schedule(terms)
            if settlement < cf.date <= option.date]
-    # The final scheduled flow carries principal; redemption replaces
-    # it, so a redemption at maturity keeps only its distribution.
-    if option.date == terms.maturity && !isempty(cfs) &&
-       cfs[end].date == distribution_dates(terms)[end]
+    # The final scheduled flow carries principal; redemption
+    # replaces it whenever that flow is included, so only its
+    # distribution is kept alongside the redemption price. Keying
+    # this on the included flow rather than on the redemption date
+    # equaling maturity matters under preceding adjustment, where
+    # the final payment lands before maturity and a redemption in
+    # between would otherwise pay principal twice.
+    if !isempty(cfs) && cfs[end].date == distribution_dates(terms)[end]
         cfs[end] = CashFlow(cfs[end].date, cfs[end].amount - terms.face)
     end
     accrued = option.date == terms.issue ? 0.0 :

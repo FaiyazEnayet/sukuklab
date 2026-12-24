@@ -69,6 +69,27 @@
     ytc = yield_to_call(terms, off_grid, 1030.0, settle)
     @test price_from_cashflows(cfs, ytc, settle; m=terms.freq) ≈ 1030.0 atol = 1e-8
 
+    # Preceding adjustment pays the final distribution plus
+    # principal on Friday 2026-02-27, before the Sunday maturity.
+    # Redemption on that Friday, on the Saturday, or at maturity
+    # replaces the principal inside the final flow, so principal
+    # is paid once and only the 60.0 distribution rides alongside
+    # the 1,000 redemption price.
+    prec = SukukTerms("Preceding maturity", 1000.0, 0.12,
+                      Date(2025, 9, 1), Date(2026, 3, 1), 2, "ijara";
+                      adjustment=:preceding)
+    @test distribution_dates(prec)[end] == Date(2026, 2, 27)
+    for redeem in (Date(2026, 2, 27), Date(2026, 2, 28),
+                   Date(2026, 3, 1))
+        option = RedemptionOption(redeem, 1000.0)
+        cfs_prec = cashflows_to_redemption(prec, option, prec.issue)
+        @test cfs_prec[end - 1].amount ≈ 60.0
+        @test cfs_prec[end].amount ≈ 1000.0
+        @test sum(cf.amount for cf in cfs_prec) ≈ 1060.0
+        @test yield_to_call(prec, option, 1000.0, prec.issue) ≈
+              ytm_from_clean_price(prec, 1000.0, prec.issue) atol = 2e-3
+    end
+
     # Invalid schedules are refused, not silently repaired.
     @test_throws ArgumentError RedemptionOption(Date(2029, 9, 30), 0.0)
     @test_throws ArgumentError RedemptionOption(Date(2029, 9, 30), NaN)

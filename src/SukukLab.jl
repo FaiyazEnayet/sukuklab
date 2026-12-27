@@ -18,6 +18,7 @@ include("quote_risk.jl")
 include("analytics.jl")
 include("curve_risk.jl")
 include("portfolio.jl")
+include("ladder.jl")
 include("reports.jl")
 include("provenance.jl")
 
@@ -65,6 +66,9 @@ export sukuk_price, sukuk_ytm, sukuk_ytm_result,
     position_full_value, portfolio_full_value, portfolio_irr,
     weighted_average_yield, CurveExposures, curve_exposures,
     PortfolioCurveScenario, portfolio_curve_scenario,
+    LadderHolding, LadderRow, MaturityBucket, CalendarEntry,
+    AnnualCashFlow, ConcentrationEntry, Concentration,
+    PortfolioLadder, portfolio_ladder,
     HazardOverlay, CurveTwist, twist_curve, stressed_price,
     StressScenario, StressResult, PortfolioStress, stress_scenario,
     ConsistencyReport, ConsistencyFit, UnobservedMaturity, QuoteConflict,

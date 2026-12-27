@@ -16,7 +16,10 @@ scenarios.
     Holding(name, market_value, ytm, mod_duration, convexity)
 
 One position, with its risk measures already computed (see
-`analytics.jl`).
+`analytics.jl`). The name must be non-blank, the market value
+non-negative and every measure finite: a NaN market value
+previously passed the negativity check (every comparison with
+NaN is false) and poisoned every weighted average downstream.
 """
 struct Holding
     name::String
@@ -26,10 +29,21 @@ struct Holding
     convexity::Float64
 
     function Holding(name, market_value, ytm, mod_duration, convexity)
-        market_value = float(market_value)
-        market_value < 0 && throw(ArgumentError("market_value cannot be negative"))
-        return new(String(name), market_value, float(ytm),
-                   float(mod_duration), float(convexity))
+        name = _checked_label(name, "name")
+        market_value = _checked_float(market_value, "market_value")
+        ytm = _checked_float(ytm, "ytm")
+        mod_duration = _checked_float(mod_duration, "mod_duration")
+        convexity = _checked_float(convexity, "convexity")
+        (isfinite(market_value) && market_value >= 0) ||
+            throw(ArgumentError("market_value must be non-negative " *
+                                "and finite"))
+        isfinite(ytm) ||
+            throw(ArgumentError("ytm must be finite"))
+        isfinite(mod_duration) ||
+            throw(ArgumentError("mod_duration must be finite"))
+        isfinite(convexity) ||
+            throw(ArgumentError("convexity must be finite"))
+        return new(name, market_value, ytm, mod_duration, convexity)
     end
 end
 
@@ -38,12 +52,17 @@ end
 
 Total market value.
 """
-portfolio_value(holdings::Vector{Holding}) = sum(h.market_value for h in holdings)
+function portfolio_value(holdings::Vector{Holding})
+    isempty(holdings) && throw(ArgumentError("no holdings given"))
+    return sum(h.market_value for h in holdings)
+end
 
 function _weights(holdings::Vector{Holding})
     isempty(holdings) && throw(ArgumentError("no holdings given"))
     total = portfolio_value(holdings)
-    total <= 0 && throw(ArgumentError("portfolio has no positive market value"))
+    (isfinite(total) && total > 0) ||
+        throw(ArgumentError("portfolio has no positive finite " *
+                            "market value"))
     return [h.market_value / total for h in holdings]
 end
 
@@ -322,7 +341,8 @@ end
 # A Position keeps the source schedule behind a holding: the terms,
 # how many certificates are held, the settlement date the receipts
 # are measured from, the currency those receipts are paid in, and
-# optionally the clean quote per certificate. Portfolio quantities
+# optionally the clean quote per certificate, which must be
+# positive when stated. Portfolio quantities
 # are then computed from the dated receipts themselves. The
 # portfolio IRR solves for the single yield that reprices the
 # aggregate receipts to the portfolio value; the value-weighted
@@ -337,8 +357,14 @@ end
 # ---------------------------------------------------------------------------
 
 function _currency_code(currency)
+    (currency isa AbstractString || currency isa Symbol) ||
+        throw(ArgumentError("currency must be a three-letter code, " *
+                            "got \"$currency\""))
     code = uppercase(strip(String(currency)))
-    (length(code) == 3 && all(isletter, code)) ||
+    # ASCII only: isletter admits codes such as a three-letter
+    # string ending in an accented letter, which is not a currency
+    # code and would never match a conversion stated in ASCII.
+    (length(code) == 3 && all(c -> 'A' <= c <= 'Z', code)) ||
         throw(ArgumentError("currency must be a three-letter code, " *
                             "got \"$currency\""))
     return code
@@ -352,7 +378,8 @@ certificate carries the face in `terms`), held from `settlement`,
 with receipts paid in `currency`, a three-letter code such as
 "USD" or "AED". A negative quantity is a short position. The
 optional `clean_quote` is the quoted clean price per certificate in
-`currency`; with it, the position has a quote-based full value of
+`currency` and must be positive when stated; with it, the position
+has a quote-based full value of
 `quantity * (clean_quote + accrued profit per certificate)`.
 
 Settlement must lie on or after issue and before maturity, so the
@@ -368,7 +395,7 @@ struct Position
     function Position(terms::SukukTerms, quantity::Real,
                       settlement::Date, currency;
                       clean_quote::Union{Nothing,Real}=nothing)
-        quantity = float(quantity)
+        quantity = _checked_float(quantity, "quantity")
         isfinite(quantity) ||
             throw(ArgumentError("quantity must be finite"))
         quantity == 0 &&
@@ -378,9 +405,11 @@ struct Position
         settlement >= terms.maturity &&
             throw(ArgumentError("settlement must precede maturity"))
         quote_value = clean_quote === nothing ? nothing :
-                      float(clean_quote)
-        if quote_value !== nothing && !isfinite(quote_value)
-            throw(ArgumentError("clean_quote must be finite"))
+                      _checked_float(clean_quote, "clean_quote")
+        if quote_value !== nothing &&
+           !(isfinite(quote_value) && quote_value > 0)
+            throw(ArgumentError("clean_quote must be positive " *
+                                "and finite"))
         end
         return new(terms, quantity, settlement,
                    _currency_code(currency), quote_value)
@@ -406,14 +435,12 @@ struct FxConversion
 
     function FxConversion(from_currency, to_currency, rate::Real,
                           valuation_date::Date, source)
-        rate = float(rate)
+        rate = _checked_float(rate, "conversion rate")
         (isfinite(rate) && rate > 0) ||
             throw(ArgumentError("conversion rate must be positive " *
                                 "and finite"))
-        source = strip(String(source))
-        isempty(source) &&
-            throw(ArgumentError("a currency conversion needs a " *
-                                "stated source"))
+        source = _checked_label(source,
+                                "a currency conversion source")
         from_code = _currency_code(from_currency)
         to_code = _currency_code(to_currency)
         from_code == to_code &&
@@ -431,6 +458,14 @@ function _portfolio_frame(positions::Vector{Position};
                           base_currency=nothing,
                           fx::Vector{FxConversion}=FxConversion[])
     isempty(positions) && throw(ArgumentError("no positions given"))
+    # Two conversions for one currency pair make the aggregate
+    # depend on list order: the first match used to win silently,
+    # so the same portfolio valued differently when the list was
+    # reversed. A stated conversion set must be unambiguous.
+    pairs = [(c.from_currency, c.to_currency) for c in fx]
+    length(unique(pairs)) == length(pairs) ||
+        throw(ArgumentError("duplicate currency conversion for " *
+                            "one currency pair; state each pair once"))
     settlement = positions[1].settlement
     all(p -> p.settlement == settlement, positions) ||
         throw(ArgumentError("all positions must share one " *

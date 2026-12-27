@@ -20,6 +20,28 @@ changes nothing about the arithmetic beyond the payment shape.
 
 using Dates
 
+# Strict scalar and label checks shared by the foundational
+# constructors. A Bool is a Real in Julia and float(true) is 1.0,
+# so without an explicit refusal a flag passed where a face value
+# or a quantity belongs would silently become the number one.
+# The same refusal covers text in a numeric field and a blank
+# label in a name field: malformed terms are rejected where they
+# are stated, never coerced into a plausible instrument.
+function _checked_float(value, label)
+    (value isa Real && !(value isa Bool)) ||
+        throw(ArgumentError("$label must be a real number"))
+    return float(value)
+end
+
+function _checked_label(value, label)
+    value isa AbstractString ||
+        throw(ArgumentError("$label must be a string"))
+    text = strip(String(value))
+    isempty(text) &&
+        throw(ArgumentError("$label must not be blank"))
+    return text
+end
+
 """
     CashFlow(date, amount)
 
@@ -35,9 +57,10 @@ struct CashFlow
     amount::Float64
 
     function CashFlow(date::Date, amount::Real)
+        amount = _checked_float(amount, "cash flow amount")
         isfinite(amount) ||
             throw(ArgumentError("cash flow amount must be finite"))
-        return new(date, float(amount))
+        return new(date, amount)
     end
 end
 
@@ -73,8 +96,17 @@ struct SukukTerms
 
     function SukukTerms(name, face, profit_rate, issue, maturity, freq,
                         structure; amortizing=false, adjustment=:unadjusted)
-        face = float(face)
-        profit_rate = float(profit_rate)
+        name = _checked_label(name, "name")
+        structure = _checked_label(structure, "structure")
+        face = _checked_float(face, "face")
+        profit_rate = _checked_float(profit_rate, "profit_rate")
+        (issue isa Date && maturity isa Date) ||
+            throw(ArgumentError("issue and maturity must be dates"))
+        (freq isa Integer && !(freq isa Bool)) ||
+            throw(ArgumentError("freq must be a whole number of " *
+                                "distributions per year"))
+        amortizing isa Bool ||
+            throw(ArgumentError("amortizing must be true or false"))
         (isfinite(face) && face > 0) ||
             throw(ArgumentError("face must be positive and finite"))
         (isfinite(profit_rate) && profit_rate >= 0) ||
@@ -86,8 +118,8 @@ struct SukukTerms
         adjustment in (:unadjusted, :following, :modified_following,
                        :preceding) ||
             throw(ArgumentError("unknown business-day adjustment: $adjustment"))
-        return new(String(name), face, profit_rate, issue, maturity,
-                   freq, String(structure), amortizing, adjustment)
+        return new(name, face, profit_rate, issue, maturity,
+                   Int(freq), structure, amortizing, adjustment)
     end
 end
 

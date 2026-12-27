@@ -1243,4 +1243,6 @@ using LinearAlgebra
 
     include("yield_to_worst.jl")
 
+    include("portfolio_ladder.jl")
+
 end

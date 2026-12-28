@@ -40,7 +40,10 @@ using Dates
 strictly increasing (a repeated pillar would make the interpolation
 divide by the zero gap between the two). `zeros` are continuously
 compounded annual rates and must be finite; they may repeat, since
-a flat segment is a legitimate shape.
+a flat segment is a legitimate shape. At least one pillar is
+required, and both vectors are copied: mutating the caller's
+vectors afterwards cannot break the ordering the interpolation
+relies on.
 """
 struct ZeroCurve
     anchor::Date
@@ -49,6 +52,8 @@ struct ZeroCurve
 
     function ZeroCurve(anchor::Date, pillars::Vector{Float64},
                        zeros::Vector{Float64})
+        isempty(pillars) &&
+            throw(ArgumentError("curve needs at least one pillar"))
         length(pillars) == length(zeros) ||
             throw(ArgumentError("pillars and zeros must match in length"))
         all(isfinite, pillars) ||
@@ -59,7 +64,7 @@ struct ZeroCurve
             throw(ArgumentError("pillars must be strictly increasing"))
         all(isfinite, zeros) ||
             throw(ArgumentError("zero rates must be finite"))
-        return new(anchor, pillars, zeros)
+        return new(anchor, copy(pillars), copy(zeros))
     end
 end
 
@@ -74,9 +79,9 @@ is exactly 1).
 """
 function zero_rate(curve::ZeroCurve, t::Real)
     t = float(t)
-    t <= 0 && throw(ArgumentError("t must be positive"))
+    (isfinite(t) && t > 0) ||
+        throw(ArgumentError("t must be positive and finite"))
     p, z = curve.pillars, curve.zeros
-    isempty(p) && throw(ArgumentError("curve has no pillars"))
     t <= p[1] && return z[1]
     t >= p[end] && return z[end]
     i = searchsortedlast(p, t)
@@ -93,7 +98,8 @@ measured from the curve anchor with Actual/365.
 """
 function discount(curve::ZeroCurve, t::Real)
     t = float(t)
-    t < 0 && throw(ArgumentError("t must not be negative"))
+    (isfinite(t) && t >= 0) ||
+        throw(ArgumentError("t must be non-negative and finite"))
     t == 0 && return 1.0
     return exp(-zero_rate(curve, t) * t)
 end
@@ -113,6 +119,8 @@ effect of that one pillar.
 function bump_pillar(curve::ZeroCurve, i::Int, bps::Real)
     1 <= i <= length(curve.pillars) ||
         throw(ArgumentError("pillar index $i out of range"))
+    isfinite(float(bps)) ||
+        throw(ArgumentError("bps must be finite"))
     zeros = copy(curve.zeros)
     zeros[i] += float(bps) / 1e4
     return ZeroCurve(curve.anchor, copy(curve.pillars), zeros)
@@ -128,7 +136,8 @@ and it is reported rather than floored at zero.
 """
 function forward_rate(curve::ZeroCurve, t1::Real, t2::Real)
     t1, t2 = float(t1), float(t2)
-    0 < t1 < t2 || throw(ArgumentError("need 0 < t1 < t2"))
+    (isfinite(t1) && isfinite(t2) && 0 < t1 < t2) ||
+        throw(ArgumentError("need finite 0 < t1 < t2"))
     r1, r2 = zero_rate(curve, t1), zero_rate(curve, t2)
     return (r2 * t2 - r1 * t1) / (t2 - t1)
 end

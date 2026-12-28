@@ -19,6 +19,7 @@ include("analytics.jl")
 include("curve_risk.jl")
 include("portfolio.jl")
 include("ladder.jl")
+include("immunization.jl")
 include("reports.jl")
 include("provenance.jl")
 
@@ -69,6 +70,8 @@ export sukuk_price, sukuk_ytm, sukuk_ytm_result,
     LadderHolding, LadderRow, MaturityBucket, CalendarEntry,
     AnnualCashFlow, ConcentrationEntry, Concentration,
     PortfolioLadder, portfolio_ladder,
+    ImmunizationScenario, ImmunizationResult, immunize,
+    immunization_text,
     HazardOverlay, CurveTwist, twist_curve, stressed_price,
     StressScenario, StressResult, PortfolioStress, stress_scenario,
     ConsistencyReport, ConsistencyFit, UnobservedMaturity, QuoteConflict,

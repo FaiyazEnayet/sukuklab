@@ -1245,4 +1245,6 @@ using LinearAlgebra
 
     include("portfolio_ladder.jl")
 
+    include("immunization.jl")
+
 end

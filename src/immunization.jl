@@ -236,7 +236,7 @@ function _immunization_qp(c::Vector{Float64}, Q::Matrix{Float64},
         alpha_aff = min(step_length(s, ds), step_length(z, dz))
         mu_aff = dot(s .+ alpha_aff .* ds,
                      z .+ alpha_aff .* dz) / p
-        sigma = clamp((mu_aff / mu)^3, 0.0, 1.0)
+        sigma = mu > 0 ? clamp((mu_aff / mu)^3, 0.0, 1.0) : 0.0
         dw, dy, ds, dz = newton(-s .* z .- ds .* dz .+ sigma * mu)
         alpha = 0.99 * min(1.0, step_length(s, ds),
                            step_length(z, dz))
@@ -419,6 +419,9 @@ function immunize(liabilities::Vector{CashFlow},
         "share caps sum to $(round(sum(caps), digits=4)), below " *
         "the full funding share of 1")
     if match === :key_rate
+        liability_parallel > 0 || return infeasible(
+            "liability parallel DV01 is not positive, so key-rate " *
+            "tolerance bands cannot be scaled")
         band = tolerance * liability_parallel / liability_value
         for i in eachindex(liability_kr)
             target = liability_kr[i] / liability_value
@@ -459,7 +462,7 @@ function immunize(liabilities::Vector{CashFlow},
     begin
         ratios = parallel ./ pv
         target = liability_parallel / liability_value
-        scale = max(abs(target), maximum(abs, ratios))
+        scale = max(abs(target), maximum(abs, ratios), 1e-14)
         push!(rows, ratios ./ scale)
         push!(rhs, target / scale)
     end
@@ -480,6 +483,10 @@ function immunize(liabilities::Vector{CashFlow},
             push!(kr_targets,
                   liability_kr[i] / liability_value / kr_scale)
         end
+    elseif match === :key_rate
+        return infeasible(
+            "liability parallel DV01 is not positive, so key-rate " *
+            "tolerance bands cannot be scaled")
     end
     if match === :key_rate
         for (row, target) in zip(kr_rows, kr_targets)

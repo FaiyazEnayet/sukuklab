@@ -211,4 +211,37 @@
     @test guarded.pillars == [1.0, 2.0]
     @test guarded.zeros == [0.03, 0.04]
     @test zero_rate(guarded, 1.5) ≈ 0.035
+
+    # LogDiscountCurve and SmoothCurve refuse non-finite times with
+    # ArgumentError, matching ZeroCurve.
+    df_pillars = [0.5, 1.0, 2.0, 5.0]
+    df_values = exp.(-[0.038, 0.039, 0.041, 0.045] .* df_pillars)
+    log_curve = LogDiscountCurve(settle, df_pillars, df_values)
+    smooth_curve = SmoothCurve(settle, df_pillars, df_values)
+    for c in (log_curve, smooth_curve)
+        for bad in (NaN, Inf, -Inf)
+            @test_throws ArgumentError discount(c, bad)
+            @test_throws ArgumentError zero_rate(c, bad)
+            @test_throws ArgumentError forward_rate(c, 0.5, bad)
+            @test_throws ArgumentError forward_rate(c, bad, 1.0)
+        end
+    end
+
+    # When liability parallel DV01 underflows to zero while present
+    # value remains positive, key-rate mode reports infeasible
+    # instead of silently dropping the bands, and parallel mode
+    # keeps the scaled constraint finite.
+    tiny_curve = ZeroCurve(settle, [0.5, 1.0, 2.0], [740.0, 740.0, 740.0])
+    tiny_ctx = ValuationContext(settle, tiny_curve)
+    tiny_liab = [CashFlow(settle + Day(365), 1.0)]
+    tiny_cand = [Position(SukukTerms("1y zero", 1.0, 0.0, settle,
+                                     settle + Day(365), 1, "ijara"),
+                          1.0, settle, "USD")]
+    tiny_kr = immunize(tiny_liab, tiny_cand, tiny_ctx; match=:key_rate)
+    @test tiny_kr.status == :infeasible
+    @test occursin("not positive", tiny_kr.message)
+    tiny_par = immunize(tiny_liab, tiny_cand, tiny_ctx; match=:parallel)
+    @test tiny_par.status == :optimal
+    @test all(isfinite, tiny_par.shares)
+    @test sum(tiny_par.shares) ≈ 1.0 atol = 1e-9
 end

@@ -572,7 +572,8 @@ for T in (:LogDiscountCurve, :SmoothCurve)
     @eval begin
         function discount(curve::$T, t::Real)
             t = float(t)
-            t < 0 && throw(ArgumentError("t must not be negative"))
+            (isfinite(t) && t >= 0) ||
+                throw(ArgumentError("t must be non-negative and finite"))
             t == 0 && return 1.0
             return exp(_log_discount(curve, t))
         end
@@ -583,13 +584,15 @@ for T in (:LogDiscountCurve, :SmoothCurve)
 
         function zero_rate(curve::$T, t::Real)
             t = float(t)
-            t <= 0 && throw(ArgumentError("t must be positive"))
+            (isfinite(t) && t > 0) ||
+                throw(ArgumentError("t must be positive and finite"))
             return -_log_discount(curve, t) / t
         end
 
         function forward_rate(curve::$T, t1::Real, t2::Real)
             t1, t2 = float(t1), float(t2)
-            0 < t1 < t2 || throw(ArgumentError("need 0 < t1 < t2"))
+            (isfinite(t1) && isfinite(t2) && 0 < t1 < t2) ||
+                throw(ArgumentError("need finite 0 < t1 < t2"))
             r1, r2 = zero_rate(curve, t1), zero_rate(curve, t2)
             return (r2 * t2 - r1 * t1) / (t2 - t1)
         end

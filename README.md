@@ -32,6 +32,12 @@ macaulay_duration(cfs, y, Date(2026, 10, 10))   # 4.4541 years
 
 Clone the repo (`git clone https://github.com/FaiyazEnayet/sukuklab.git`), then `] instantiate` in Julia 1.10 or newer. `] test` runs the suite. `julia --project=. examples/demo.jl` runs the full demo on real published terms.
 
+Run a single-command smoke test from the repository root:
+
+```bash
+julia --project=. -e 'using SukukLab, Dates; t = SukukTerms("UAE retail T-Sukuk 2031", 1000.0, 0.0506, Date(2026, 9, 30), Date(2031, 9, 30), 2, "ijara"); cfs = payment_schedule(t); settle = Date(2026, 10, 10); y = ytm_from_price(cfs, 1000.0, settle); println("YTM: ", round(100y; digits=4), "%  MacD: ", round(macaulay_duration(cfs, y, settle); digits=4), "y  ModD: ", round(modified_duration(cfs, y, settle); digits=4), "y  DV01: ", round(dv01(cfs, y, settle); digits=4))'
+```
+
 ## Live interactive demo
 
 `notebook.jl` is a Pluto notebook that tours the toolkit: sliders for profit rate, market yield, maturity and face value with live price and YTM; an ijara/murabaha/wakala picker showing each cash-flow schedule; a bootstrapped curve plot that updates as you move the auction rates.

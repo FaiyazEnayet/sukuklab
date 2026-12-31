@@ -7,25 +7,49 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        julia-version: ["1.10", "1.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: julia-actions/setup-julia@v2
         with:
-          version: "1.13"
+          version: ${{ matrix.julia-version }}
       - name: Run tests
         run: julia --project -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
       - name: Check generated results are fresh
+        if: matrix.julia-version == '1.13'
         run: |
           julia --project=. examples/make_results.jl
           git diff --exit-code -- examples/results.json test/fixtures/valuation_parity.json
-      # The generator runs in CI so the Julia renderer is exercised
-      # on every push; the committed snapshot itself is regenerated
-      # separately, so this step restores it afterwards.
-      - name: Run Julia dashboard generator
+      - name: Run Julia dashboard generator and check determinism
+        if: matrix.julia-version == '1.13'
         env:
           PYTHON: python3
         run: |
           julia --project=. examples/make_dashboard.jl
+          h1=$(sha256sum docs/dashboard.html | awk '{print $1}')
+          julia --project=. examples/make_dashboard.jl
+          h2=$(sha256sum docs/dashboard.html | awk '{print $1}')
+          test "$h1" = "$h2"
+          python3 -c '
+          import json, math, re
+          html = open("docs/dashboard.html", encoding="utf-8").read()
+          m = re.search(r"<script[^>]*id=\"evidence\"[^>]*>(.*?)</script>", html, re.S)
+          assert m, "missing evidence script tag"
+          ev = json.loads(m.group(1))["results"]
+          res = json.load(open("examples/results.json", encoding="utf-8"))
+          assert set(ev.keys()) == set(res.keys())
+          for k in res:
+              a, b = ev[k], res[k]
+              if isinstance(a, float) and isinstance(b, float):
+                  assert math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-9), (k, a, b)
+              else:
+                  assert a == b, k
+          print("Dashboard evidence payload matches examples/results.json")
+          '
           git checkout -- docs/dashboard.html
       - name: Python parity check
+        if: matrix.julia-version == '1.13'
         run: python3 test/check_parity.py
